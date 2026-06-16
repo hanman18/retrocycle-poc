@@ -1,6 +1,6 @@
 # Retrocycle POC — Checkout-linked cup model
 
-> At checkout, the barista **taps the cup on a cafe phone**. The NFC tag opens **`/cup/{nfcTagValue}`**, which routes to checkout when the cup is available, **auto-registers the scan**, and sets **`currentCafeId`**. When Square sends a payment webhook, Retrocycle **auto-links only if the Square terminal's cafe matches that `currentCafeId`**. At return, the barista **taps the same tag** — the router sends **`IN_CIRCULATION`** cups to **`/return/{nfcTagValue}`** for deposit refund via **Square Refunds API** to the **customer's original card**.
+At checkout, the barista **taps the cup on a smartphone**. The NFC tag opens **`/cup/{nfcTagValue}`**, which routes to checkout when the cup is available, **auto-registers the scan**, and sets **`currentCafeId`**. When Square sends a payment webhook, Retrocycle **auto-links only if the Square terminal's cafe matches that `currentCafeId`**. At return, the barista **taps the same tag** — the router sends **`IN_CIRCULATION`** cups to **`/return/{nfcTagValue}`** for deposit refund via **Square Refunds API** to the **customer's original card**.
 
 ## System lifecycle
 
@@ -19,7 +19,7 @@ flowchart LR
 
 | Phase | Plain summary | Square | Smartphone NFC |
 |-------|---------------|--------|----------------|
-| **① Setup** | Admin registers cafes, encodes cup tags, connects Square + Stripe | Link location, webhook, terminal button | Tags encode `/cup/{id}` — one URL for checkout and return |
+| **① Setup** | Admin registers cafes, connects Square + Stripe | Link location, webhook, terminal button | Tags encode `/cup/{id}` — one URL for checkout and return |
 | **② Checkout** | Barista taps cup on phone → checkout + auto scan; customer pays on terminal | Terminal collects $1 + $0.20; webhook records sale | NFC opens `/cup/{id}` → checkout when cup is available |
 | **③ In use** | Customer carries the cup | — | — |
 | **④ Return** | Customer brings cup to cafe; barista taps tag; deposit refunds to original card | Square Refunds API | Same tag → `/cup/{id}` routes to return when cup is in circulation |
@@ -29,12 +29,11 @@ flowchart LR
 
 ---
 
-### ① Setup — once per cafe
+### 1 Setup — once per cafe
 
 ```mermaid
 flowchart TB
   ADM["Admin"] --> CAFE["Create cafe in Retrocycle"]
-  CAFE --> CUPS["Provision cups + NFC tag URLs"]
   CAFE --> SQ["Square: link location ID"]
   SQ --> WH["Register webhook → /api/webhooks/square"]
   SQ --> BTN["Create Retrocycle terminal button in catalog"]
@@ -42,7 +41,7 @@ flowchart TB
   CUPS --> TAG["Physical tag encoded once:<br/>https://app/cup/{cup-id}"]
 ```
 
-**Summary:** Ops wires each cafe to Square (where payments happen) and Stripe (where surcharge is settled later). Each reusable cup gets a unique NFC tag URL at **`/cup/{id}`** — one encoded URL routes to checkout or return based on cup status. No app install required; any smartphone can read the tag.
+**Summary:** Admin wires each cafe to Stripe (where surcharge is settled later). Each reusable cup gets a unique NFC tag URL at **`/cup/{id}`** — one encoded URL routes to checkout or return based on cup status. No app install required; any smartphone can read the tag.
 
 | Step | Page / API |
 |------|------------|
@@ -54,9 +53,9 @@ flowchart TB
 
 ---
 
-### ② Checkout — Square POS + barista phone (every sale)
+### 2 Checkout — Square POS + smartphone (every sale)
 
-Square Terminal **cannot** read cup NFC tags. Retrocycle uses a **barista smartphone** for the cup, and **Square** for payment.
+Square Terminal **cannot** read cup NFC tags. Retrocycle uses a **smartphone** for the cup, and **Square** for payment.
 
 ```mermaid
 sequenceDiagram
@@ -101,18 +100,8 @@ sequenceDiagram
 
 ---
 
-### ③ In circulation
 
-```mermaid
-flowchart LR
-  CUP["Cup IN_CIRCULATION"] --> CUST["Customer carries cup<br/>to coffee shop, office, etc."]
-```
-
-**Summary:** No scanning required while the cup is in use. Retrocycle already knows which Square payment holds the deposit (via linked `PosSaleEvent`).
-
----
-
-### ④ Return — barista smartphone NFC + Square refund
+### 3 Return — barista smartphone NFC + Square refund
 
 When the customer brings the cup back, the **barista** scans the NFC tag on a cafe phone and confirms return. The deposit still refunds to the **customer’s original Square payment** — not to the barista.
 
@@ -147,13 +136,13 @@ sequenceDiagram
 | Step | Who | Page / API |
 |------|-----|------------|
 | Cup handed in | Customer → barista | — |
-| NFC tap | Barista phone | `/cup/{tag}` → `/return/{tag}` when in circulation |
+| NFC tap | smartphone | `/cup/{tag}` → `/return/{tag}` when in circulation |
 | Confirm return | Barista | `POST /api/nfc-read` |
 | Deposit refund | Square → customer | Square Refunds API (simulated locally if no Square keys) |
 
 ---
 
-### ⑤ Settlement — Retrocycle ↔ cafe (periodic, admin)
+### 4 Settlement — Retrocycle ↔ cafe (periodic, admin)
 
 ```mermaid
 flowchart TB
@@ -174,7 +163,7 @@ flowchart TB
 flowchart TB
   subgraph devices ["Devices in the loop"]
     T["Square Terminal<br/>POS payment only"]
-    BP["Barista phone<br/>checkout + return scan"]
+    BP["smartphone<br/>checkout + return scan"]
     SRV["Retrocycle server<br/>linking, ledger, refunds"]
   end
 
@@ -186,7 +175,7 @@ flowchart TB
 | Integration | Reads NFC? | Role |
 |-------------|------------|------|
 | **Square Terminal** | No | Collect deposit + surcharge; send webhooks |
-| **Barista smartphone** | Yes (checkout + return URLs) | Register cup at checkout; scan cup and confirm return |
+| **Smartphone** | Yes (checkout + return URLs) | Register cup at checkout; scan cup and confirm return |
 | **Retrocycle app** | — | Glue: link cup ↔ Square payment; ledger; settlement |
 
 ---
@@ -198,7 +187,7 @@ flowchart TB
 | **① Setup** | Admin | `/admin/cafes`, `/admin/square`, `/admin/stripe`, `/admin/cups` | Cafe ready for sales |
 | **② Checkout** | Barista + customer | `/cup/{tag}`, `/api/checkout/scan`, `/api/webhooks/square` | Cup linked to Square payment |
 | **③ In use** | Customer | — | Cup in circulation |
-| **④ Return** | Barista (cafe phone) | `/cup/{tag}` → `/return/{tag}`, `/api/nfc-read` | Deposit refunded to customer; cup back in pool |
+| **④ Return** | Barista (cafe smartphone) | `/cup/{tag}` → `/return/{tag}`, `/api/nfc-read` | Deposit refunded to customer; cup back in pool |
 | **⑤ Settlement** | Admin | `/admin/settlements`, `/api/settlements/*` | Surcharge share settled via Stripe |
 
 **Money rails:** deposit collected and refunded through **Square** · surcharge settled between cafe and Retrocycle through **Stripe Connect**.
@@ -266,7 +255,7 @@ Physical tags encode **one URL**. Retrocycle routes by cup status:
 | **LOST / RETIRED** | Show error page |
 | **Unknown tag** | Auto-register cup (first tap), then checkout flow |
 
-**Cafe on barista phone:** select checkout cafe once on the checkout page — it is saved in browser storage and reused on every scan. Optional: append `?cafeId={uuid}` to `/cup/{id}` for server-side scan registration before redirect (useful for per-cafe phone bookmarks).
+**Cafe on smartphone:** select checkout cafe once on the checkout page — it is saved in browser storage and reused on every scan. Optional: append `?cafeId={uuid}` to `/cup/{id}` for server-side scan registration before redirect (useful for per-cafe phone bookmarks).
 
 Direct URLs `/checkout/{id}` and `/return/{id}` still work for testing and manual fallback.
 
@@ -325,7 +314,7 @@ flowchart TB
     A5["Admin: /admin/cups<br/>NFC tag URLs"] -.-> A4
   end
 
-  subgraph scanFirst ["② Barista phone — scan first"]
+  subgraph scanFirst ["② smartphone — scan first"]
     direction TB
     D4["/cup/{nfcTagValue}<br/>→ checkout + auto scan"] --> D4B["cup.currentCafeId = cafe<br/>CheckoutCupScan PENDING"]
   end
@@ -349,7 +338,7 @@ flowchart TB
     D2 --> D3["Auto-link if terminal cafe<br/>matches cup.currentCafeId"]
   end
 
-  subgraph returnFlow ["⑥ Cup return — barista phone at counter"]
+  subgraph returnFlow ["⑥ Cup return — smartphone at counter"]
     direction TB
     F0["Customer returns cup to barista"] --> F1["Barista taps NFC → /cup/{nfcTagValue}<br/>→ /return/{nfcTagValue}"]
     F1 --> F2["POST /api/nfc-read"]
@@ -378,13 +367,13 @@ flowchart TB
 | Phase | Where | What happens |
 |-------|--------|----------------|
 | **Setup** | Retrocycle + Square + Stripe | Link Square location, terminal button, Stripe Connect, NFC tags |
-| **Checkout (scan)** | Barista phone | Tap cup → `/cup/{id}` → auto `POST /api/checkout/scan` |
+| **Checkout (scan)** | smartphone | Tap cup → `/cup/{id}` → auto `POST /api/checkout/scan` |
 | **Checkout (payment)** | Square Terminal | Retrocycle line item; cafe collects deposit + surcharge |
 | **Checkout (link)** | Square webhook → Retrocycle | Auto-link when terminal cafe = `currentCafeId` |
-| **Return** | Barista phone at any cafe | Tap cup → `/cup/{id}` → return; Square refunds deposit |
+| **Return** | smartphone at any cafe | Tap cup → `/cup/{id}` → return; Square refunds deposit |
 | **Settlement** | Stripe Connect | Periodic surcharge collection / cafe payouts |
 
-**Manual fallback:** Toast/Clover/Manual cafes skip Square webhook phases; staff enter daily POS totals at `/admin/daily-activity` instead.
+**Manual fallback:** Toast/Clover/Manual cafes skip Square webhook phases; staff enter daily POS totals at `/admin/daily-activity` instead until new POS integrations added.
 
 ## Local demo (no NFC hardware)
 
@@ -419,7 +408,7 @@ Set `SQUARE_*`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, and `NEXT_PUBLIC_A
 | `/admin/stripe` | Stripe Connect onboarding for cafes |
 | `/admin/cups` | View pool, bulk-generate NFC URLs, export CSV |
 | `/admin/daily-activity` | Manual POS totals (non-Square fallback) |
-| `/return/[nfcTagValue]` | Barista phone — scan cup at return counter |
+| `/return/[nfcTagValue]` | smartphone — scan cup at return counter |
 | `/admin/settlements` | Generate reports + collect/pay via Stripe Connect |
 | `/admin/ledger` | Audit: activity, POS sales, returns, ledger, events |
 | `/admin/exceptions` | Unknown tags, duplicates, missing checkout link |
